@@ -1,0 +1,37 @@
+# ============================================================================
+#  Evo-RL + Pi0.5 混合训练环境构建指令
+# ============================================================================
+
+# 1. 创建 conda 环境
+conda create -y -n evo-rl python=3.10
+conda activate evo-rl
+
+# 2. 安装 Evo-RL 基础依赖
+cd /path/to/Evo-RL
+pip install -e .
+
+# 3. 安装 Pi0.5 + 混合训练额外依赖 (版本已验证可用)
+pip install transformers==4.53.3 \
+            peft==0.17.1 \
+            safetensors==0.7.0 \
+            scipy==1.15.3
+
+# ============================================================================
+#  一行版 (在 Evo-RL 目录下执行)
+# ============================================================================
+
+conda create -y -n evo-rl python=3.10 && conda activate evo-rl && pip install -e . && pip install transformers==4.53.3 peft==0.17.1 safetensors==0.7.0 scipy==1.15.3
+
+# ============================================================================
+#  验证
+# ============================================================================
+
+python -c "
+from lerobot.datasets.mixture_v3 import MixtureLeRobotDataset
+from lerobot.policies.pi05.modeling_pi05 import PI05Policy
+from lerobot.values.pistar06.modeling_pistar06 import Pistar06Policy
+from transformers import AutoTokenizer
+import torch
+print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'N/A')
+print('All imports OK')
+"

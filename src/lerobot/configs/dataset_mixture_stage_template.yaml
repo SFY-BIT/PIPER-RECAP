@@ -1,0 +1,14 @@
+stage_name: cup_record_mixture
+
+datasets:
+  - name: cup_hil
+    dataset_paths:
+      - /mnt/hdd/sfy/piper_pi0.5_pick_cup_valuetest_hil
+    embodiment_tag: so100
+    mix_ratio: 1.0
+
+  - name: record
+    dataset_paths:
+      - /mnt/hdd/sfy/record
+    embodiment_tag: so100
+    mix_ratio: 1.0
