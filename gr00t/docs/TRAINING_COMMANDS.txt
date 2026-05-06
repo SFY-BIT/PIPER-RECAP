@@ -1,0 +1,239 @@
+================================================================================
+  Evo-RL GR00T 混合数据集训练指令 (验证版)
+================================================================================
+
+  策略: 最新数据集 mix_ratio=0.4, 其余均分 0.6 (weight:"auto")
+
+  Value Model: Round 1 全参 → Round 2+ 冻结 VLM
+  Policy:      Round 1 全参 → Round 2+ 冻 VLM 只训 Expert
+
+  验证结果: 冻结后 loss 2.85→1.69, 每步 0.24s (全参 1.6s, 快 6.7x)
+
+
+================================================================================
+  Round 1: 初始数据集训练 (全参打基础)
+================================================================================
+
+  datasets: D1=.../piper_pi0.5_pick_cup_valuetest_hil
+            D2=.../record
+
+  mix_ratios: D1=0.6  D2=0.4 (D2 最新)
+
+
+  ---- 1-1. Value Training (Round 1: 全参, 适应机位场景) ----
+
+lerobot-value-train \
+  --dataset.repo_id=mixture_r1 \
+  --dataset.mixture_datasets='[{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/piper_pi0.5_pick_cup_valuetest_hil","weight":"auto"},{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/record","weight":"auto"}]' \
+  --value.type=pistar06 \
+  --value.dtype=bfloat16 \
+  --value.freeze_vision_encoder=false \
+  --value.freeze_language_model=false \
+  --batch_size=64 \
+  --steps=2000 \
+  --log_freq=50 \
+  --optimizer.lr=5e-5 \
+  --output_dir=outputs/value_train/r1 \
+  --job_name=r1
+
+
+  ---- 1-2. Value Inference (逐个数据集) ----
+
+# D1
+lerobot-value-infer \
+  --dataset.repo_id=local/piper_pi0.5_pick_cup_valuetest_hil \
+  --dataset.root=/mnt/hdd/sfy/Evo-RL/dataset-save/piper_pi0.5_pick_cup_valuetest_hil \
+  --inference.checkpoint_path=outputs/value_train/r1 \
+  --runtime.device=cuda \
+  --runtime.batch_size=64 \
+  --acp.enable=true \
+  --acp.n_step=50 \
+  --acp.positive_ratio=0.3 \
+  --acp.indicator_field=complementary_info.acp_indicator_r1 \
+  --acp.advantage_field=complementary_info.advantage_r1 \
+  --acp.value_field=complementary_info.value_r1 \
+  --output_dir=outputs/value_infer/r1/piper_pi0.5_pick_cup_valuetest_hil \
+  --job_name=r1_piper
+
+# D2
+lerobot-value-infer \
+  --dataset.repo_id=local/record \
+  --dataset.root=/mnt/hdd/sfy/Evo-RL/dataset-save/record \
+  --inference.checkpoint_path=outputs/value_train/r1 \
+  --runtime.device=cuda \
+  --runtime.batch_size=64 \
+  --acp.enable=true \
+  --acp.n_step=50 \
+  --acp.positive_ratio=0.3 \
+  --acp.indicator_field=complementary_info.acp_indicator_r1 \
+  --acp.advantage_field=complementary_info.advantage_r1 \
+  --acp.value_field=complementary_info.value_r1 \
+  --output_dir=outputs/value_infer/r1/record \
+  --job_name=r1_record
+
+
+  ---- 1-3. Policy Training (Round 1: 全参) ----
+
+lerobot-train \
+  --dataset.repo_id=mixture_r1 \
+  --dataset.mixture_datasets='[{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/piper_pi0.5_pick_cup_valuetest_hil","weight":"auto"},{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/record","weight":"auto"}]' \
+  --policy.type=pi05 \
+  --policy.path=<PI05_BASE_CHECKPOINT> \
+  --policy.paligemma_variant=gemma_2b \
+  --policy.action_expert_variant=gemma_300m \
+  --policy.dtype=bfloat16 \
+  --policy.train_expert_only=false \
+  --batch_size=32 \
+  --steps=30000 \
+  --log_freq=500 \
+  --acp.enable=true \
+  --acp.indicator_field=complementary_info.acp_indicator_r1 \   # ← 与 infer 的 TAG 对应
+  --acp.indicator_dropout_prob=0.3 \
+  --output_dir=outputs/train/r1 \
+  --job_name=r1
+
+
+================================================================================
+  Round 2+: 新增 rollout 数据 (冻结增量)
+================================================================================
+
+  datasets: D1, D2, D3=new_rollout
+
+  mix_ratios: D1=0.3  D2=0.3  D3=0.4 (D3 最新)
+
+
+  ---- 2-1. Value Training (Round 2+: 冻结 VLM, ~10min) ----
+
+lerobot-value-train \
+  --dataset.repo_id=mixture_r2 \
+  --dataset.mixture_datasets='[{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/piper_pi0.5_pick_cup_valuetest_hil","weight":"auto"},{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/record","weight":"auto"},{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/r2_rollout","weight":"auto"}]' \
+  --value.type=pistar06 \
+  --value.dtype=bfloat16 \
+  --value.freeze_vision_encoder=true \
+  --value.freeze_language_model=true \
+  --batch_size=64 \
+  --steps=1000 \
+  --log_freq=50 \
+  --optimizer.lr=2e-5 \
+  --output_dir=outputs/value_train/r2 \
+  --job_name=r2
+
+
+  ---- 2-2. Value Inference (全量逐个, 用新 Value Model 重新打分) ----
+
+# D1 (V2 重打)
+lerobot-value-infer \
+  --dataset.repo_id=local/piper_pi0.5_pick_cup_valuetest_hil \
+  --dataset.root=/mnt/hdd/sfy/Evo-RL/dataset-save/piper_pi0.5_pick_cup_valuetest_hil \
+  --inference.checkpoint_path=outputs/value_train/r2 \
+  --runtime.device=cuda --runtime.batch_size=64 \
+  --acp.enable=true --acp.n_step=50 --acp.positive_ratio=0.3 \
+  --acp.indicator_field=complementary_info.acp_indicator_r2 \
+  --acp.advantage_field=complementary_info.advantage_r2 \
+  --acp.value_field=complementary_info.value_r2 \
+  --output_dir=outputs/value_infer/r2/piper_pi0.5_pick_cup_valuetest_hil \
+  --job_name=r2_piper
+
+# D2 (V2 重打)
+lerobot-value-infer \
+  --dataset.repo_id=local/record \
+  --dataset.root=/mnt/hdd/sfy/Evo-RL/dataset-save/record \
+  --inference.checkpoint_path=outputs/value_train/r2 \
+  --runtime.device=cuda --runtime.batch_size=64 \
+  --acp.enable=true --acp.n_step=50 --acp.positive_ratio=0.3 \
+  --acp.indicator_field=complementary_info.acp_indicator_r2 \
+  --acp.advantage_field=complementary_info.advantage_r2 \
+  --acp.value_field=complementary_info.value_r2 \
+  --output_dir=outputs/value_infer/r2/record \
+  --job_name=r2_record
+
+# D3 (V2 首次)
+lerobot-value-infer \
+  --dataset.repo_id=local/r2_rollout \
+  --dataset.root=/mnt/hdd/sfy/Evo-RL/dataset-save/r2_rollout \
+  --inference.checkpoint_path=outputs/value_train/r2 \
+  --runtime.device=cuda --runtime.batch_size=64 \
+  --acp.enable=true --acp.n_step=50 --acp.positive_ratio=0.3 \
+  --acp.indicator_field=complementary_info.acp_indicator_r2 \
+  --acp.advantage_field=complementary_info.advantage_r2 \
+  --acp.value_field=complementary_info.value_r2 \
+  --output_dir=outputs/value_infer/r2/r2_rollout \
+  --job_name=r2_rollout
+
+
+  ---- 2-3. Policy Training (Round 2+: 冻 VLM 只训 Expert) ----
+
+lerobot-train \
+  --dataset.repo_id=mixture_r2 \
+  --dataset.mixture_datasets='[{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/piper_pi0.5_pick_cup_valuetest_hil","weight":"auto"},{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/record","weight":"auto"},{"path":"/mnt/hdd/sfy/Evo-RL/dataset-save/r2_rollout","weight":"auto"}]' \
+  --policy.type=pi05 \
+  --policy.path=outputs/train/r1/checkpoints/last/pretrained_model \
+  --policy.paligemma_variant=gemma_2b \
+  --policy.action_expert_variant=gemma_300m \
+  --policy.dtype=bfloat16 \
+  --policy.train_expert_only=true \
+  --batch_size=32 \
+  --steps=20000 \
+  --log_freq=500 \
+  --acp.enable=true \
+  --acp.indicator_field=complementary_info.acp_indicator_r2 \
+  --acp.indicator_dropout_prob=0.3 \
+  --output_dir=outputs/train/r2 \
+  --job_name=r2
+
+
+================================================================================
+  Round K: 通用模板
+================================================================================
+
+  数据集池末尾追加即可:
+  --dataset.mixture_datasets='[
+    {"path":".../D1","weight":"auto"},
+    ...
+    {"path":".../DK","weight":"auto"}     <-- 最新, 自动 0.4
+  ]'
+
+  mix_ratios: DK=0.4, D1..DK-1 各 = 0.6/(K-1)
+
+  Value Training  (Round 2+): 冻结 VLM, lr=2e-5, steps=1000
+  Policy Training (Round 2+): train_expert_only=true, steps=20000
+
+
+================================================================================
+  策略决策表
+================================================================================
+
+              | Round 1          | Round 2+
+  ------------+------------------+------------------
+  Value Model | 全参, lr=5e-5    | 冻 VLM, lr=2e-5
+              | steps=2000       | steps=1000
+  ------------+------------------+------------------
+  Policy      | 全参             | train_expert_only=true
+              | steps=30000      | steps=20000
+  ------------+------------------+------------------
+  验证结果    | loss 5→3.36      | loss 2.85→1.69
+              | 1.6s/step        | 0.24s/step (6.7x)
+
+
+================================================================================
+  weight 选项
+================================================================================
+
+  "weight":"auto"        最新 0.4, 其余均分 0.6
+  "weight":"newest=0.5"  最新 0.5, 其余均分 0.5
+  "weight":1.0           显式, 多值时自动归一化
+  (省略)                 默认 1.0
+
+
+================================================================================
+  注意事项
+================================================================================
+
+  1. Value Train / Policy Train 用 mixture_datasets 混合加载
+  2. Value Infer 必须逐个数据集执行 (写回 parquet)
+  3. 每轮 Value Infer 对 *全部* 数据集重新打分 (新 Value Model)
+  4. indicator_field TAG (r1/r2) 与当轮 Value Model 对应
+  5. Policy indicator_field 指向同轮 Value Infer 写入的字段
+  6. Round 2+ 若冻结后 loss 明显高于预期, 可加 steps 或解冻 VLM
+  7. 多 GPU: accelerate launch --multi_gpu --num_processes=N
+  8. task 命名跨数据集保持一致, 避免同名不同义被 dedup 合并

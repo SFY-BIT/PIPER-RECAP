@@ -1,0 +1,15 @@
+stage_name: stage1
+
+datasets:
+  - name: base_data
+    dataset_paths:
+      - /path/to/dataset_A
+      - /path/to/dataset_B
+    embodiment_tag: so100
+    mix_ratio: 1.0
+
+  - name: new_rollout_data
+    dataset_paths:
+      - /path/to/new_dataset_round1
+    embodiment_tag: so100
+    mix_ratio: 0.3
